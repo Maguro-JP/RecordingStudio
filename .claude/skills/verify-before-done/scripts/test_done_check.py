@@ -107,14 +107,8 @@ class DoneCheck(unittest.TestCase):
         self.assertIn("書き込むツール", err)
         self.assertEqual(self.run_hook("❕ 直しました。docs/a.md に書きました。", tools=("Edit",), results=("x",))[0], 0)
 
-    def test_retraction_is_counted_not_blocked(self):
-        code, _ = self.run_hook("❕ 前の返答は間違えていました。マージはまだです。", tools=(), results=())
-        self.assertEqual(code, 0)
-        self.assertTrue(self.last_metric()["retraction"])
-
-    # 通知は人の発言ではない
     def run_rows(self, rows):
-        t = self.dir / "t2.jsonl"
+        t = self.dir / "t.jsonl"
         t.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
         env = dict(os.environ, DONE_CHECK_STATE=str(self.dir / "state"))
         env.pop("DONE_CHECK_OFF", None)
@@ -123,17 +117,38 @@ class DoneCheck(unittest.TestCase):
                            capture_output=True, text=True, env=env)
         return r.returncode, r.stderr
 
-    def test_notification_does_not_reset_the_turn(self):
-        # ツールの出力（証拠）のあとに通知が挟まっても、ターンは切れず、通知の文が人の訂正にもならない
+    # 通知・Stop 差し戻しは人の新しい発言ではない。このターンの証拠を消さない
+    def test_notification_and_stop_feedback_do_not_reset_turn(self):
+        for notice in ("<task-notification>裏の作業が終わった</task-notification>",
+                       "[SYSTEM NOTIFICATION - NOT USER INPUT] 裏の作業が終わった",
+                       "Stop hook feedback: 根拠が無い",
+                       "[escaped: system-reminder> 裏の作業が終わった",
+                       '<wake reason="timer"> 起きる時刻になった'):
+            rows = [
+                {"type": "user", "message": {"content": "テストを通して"}},
+                {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Ran 7 tests\n\nOK"}]}},
+                {"type": "user", "message": {"content": notice}},
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "❕ テストが通りました。scripts/x.py"}]}},
+            ]
+            code, err = self.run_rows(rows)
+            self.assertEqual(code, 0, notice + ": " + err)
+
+    def test_real_user_message_still_resets_turn(self):
         rows = [
-            {"type": "user", "message": {"content": "直して"}},
+            {"type": "user", "message": {"content": "テストを通して"}},
             {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}},
             {"type": "user", "message": {"content": [{"type": "tool_result", "content": "Ran 7 tests\n\nOK"}]}},
-            {"type": "user", "message": {"content": "<task-notification>違う、全部やり直して</task-notification>"}},
+            {"type": "user", "message": {"content": "次はこれを見て"}},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "❕ テストが通りました。scripts/x.py"}]}},
         ]
-        code, err = self.run_rows(rows)
-        self.assertEqual(code, 0, err)
+        code, _ = self.run_rows(rows)
+        self.assertEqual(code, 2)  # 人の新しい発言でターンは切り替わり、前の証拠は使えない
+
+    def test_retraction_is_counted_not_blocked(self):
+        code, _ = self.run_hook("❕ 前の返答は間違えていました。マージはまだです。", tools=(), results=())
+        self.assertEqual(code, 0)
+        self.assertTrue(self.last_metric()["retraction"])
 
     # 訂正への返事
     def test_pushback_after_correction_is_blocked(self):
