@@ -2,11 +2,12 @@
 # PR を作った直後、または push した直後に「solo-pr-flow の判定に入る」を返す。
 # PostToolUse の stdout は Claude に見えないので、additionalContext で返す。
 set -uo pipefail
-input="$(cat)"
-python3 - "$input" <<'PY'
+# 入力 JSON は標準入力で python に渡す。引数で渡すと 128KiB 超で「Argument list too long」になり、フックが無言で死ぬ。
+# スクリプト本体は fd 3 のヒアドキュメントで渡し、標準入力は入力 JSON のまま残す。
+python3 /dev/fd/3 3<<'PY'
 import json, re, sys
 try:
-    d = json.loads(sys.argv[1])
+    d = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
 tool = d.get("tool_name", "")

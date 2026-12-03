@@ -3,13 +3,15 @@
 # スキルは description が合えば読まれるはずだが、軽い作業だと素通りする。
 # 以前は全部の対応表を毎回出していたが、1 ターンに約 1300 文字かかり、ほとんどの行はその場面に無関係だった。
 # 入力の語に当たった行だけを出し、当たらなければ何も出さない。
-input="$(cat)"
-python3 - "$input" <<'PY'
+# 入力 JSON は標準入力で python に渡す。引数で渡すと 128KiB 超で「Argument list too long」になり、フックが無言で死ぬ。
+# スクリプト本体は fd 3 のヒアドキュメントで渡し、標準入力は入力 JSON のまま残す。
+python3 /dev/fd/3 3<<'PY'
 import json, re, sys
+raw = sys.stdin.read()
 try:
-    prompt = json.loads(sys.argv[1]).get("prompt", "") or ""
+    prompt = json.loads(raw).get("prompt", "") or ""
 except Exception:
-    prompt = sys.argv[1]
+    prompt = raw
 # (入力に当たる語, 出す行)。語は正規表現。全部に当たる行は無い。
 TABLE = [
     (r"PR|プルリク|push|マージ|merge", "PR を作る前・マージの前→solo-pr-flow「出す前の確認」（precheck.py を通し、出す内容を ❔ で見せて返事を待つ。返事なしに作らない・マージしない。購読の解除はマージのあと）"),
